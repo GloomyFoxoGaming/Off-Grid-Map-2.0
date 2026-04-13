@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Off Grid Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d0f0d;
+    --surface: #141814;
+    --surface2: #1c211c;
+    --border: #2a352a;
+    --accent: #4caf50;
+    --accent2: #ff9800;
+    --danger: #e53935;
+    --text: #c8d8c8;
+    --muted: #607060;
+    --mono: 'Share Tech Mono', monospace;
+    --body: 'Barlow Condensed', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--body); }
+
+  /* LAYOUT */
+  #app { display: flex; flex-direction: column; height: 100vh; }
+  #header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 8px 12px; display: flex; align-items: center; gap: 10px; z-index: 100; flex-shrink: 0; }
+  #header h1 { font-family: var(--mono); font-size: 13px; color: var(--accent); letter-spacing: 2px; text-transform: uppercase; }
+  #map-wrap { flex: 1; position: relative; overflow: hidden; }
+  #map { width: 100%; height: 100%; }
+
+  /* TOOLBAR */
+  #toolbar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 500; display: flex; gap: 8px; }
+  .tool-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 16px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.6);
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .tool-btn:active { transform: scale(0.96); }
+  .tool-btn.active { background: var(--accent); color: #000; border-color: var(--accent); }
+  .tool-btn.locate { border-color: #3498db; }
+  .tool-btn.locate:active { background: #3498db; color: #000; }
+  .tool-btn.list-btn { border-color: var(--accent2); }
+  .tool-btn.list-btn:active { background: var(--accent2); color: #000; }
+
+  /* STATUS BAR */
+  #status-bar { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 500; background: rgba(13,15,13,0.85); border: 1px solid var(--border); padding: 4px 12px; border-radius: 3px; font-family: var(--mono); font-size: 10px; color: var(--muted); letter-spacing: 1px; pointer-events: none; transition: opacity 0.3s; }
+
+  /* PANEL */
+  #panel {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 600;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    max-height: 55vh;
+    transform: translateY(100%);
+    transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
+    display: flex; flex-direction: column;
+  }
+  #panel.open { transform: translateY(0); }
+  #panel-header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+  #panel-header span { font-family: var(--mono); font-size: 11px; color: var(--accent); letter-spacing: 2px; }
+  #panel-close { background: none; border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; border-radius: 3px; font-size: 12px; cursor: pointer; }
+  #panel-list { overflow-y: auto; flex: 1; }
+
+  /* WAYPOINT ITEMS */
+  .wp-item { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: flex-start; }
+  .wp-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 4px; }
+  .wp-dot.preset { background: var(--accent2); }
+  .wp-info { flex: 1; min-width: 0; }
+  .wp-name { font-weight: 700; font-size: 14px; letter-spacing: 0.5px; }
+  .wp-coords { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 2px; }
+  .wp-note { font-size: 12px; color: #8a9a8a; margin-top: 4px; line-height: 1.4; }
+  .wp-actions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+  .wp-actions button { border-radius: 3px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); padding: 5px 10px; font-size: 11px; cursor: pointer; font-family: var(--mono); }
+  .wp-go { border-color: #3498db !important; }
+  .wp-del { border-color: var(--danger) !important; color: var(--danger) !important; }
+  .empty-msg { padding: 24px; text-align: center; color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: 1px; }
+
+  /* MODAL */
+  #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 1000; align-items: center; justify-content: center; padding: 16px; }
+  #modal.show { display: flex; }
+  #modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; width: 100%; max-width: 380px; }
+  #modal-box h3 { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: var(--accent); margin-bottom: 16px; text-transform: uppercase; }
+  #modal-box input, #modal-box textarea {
+    width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    padding: 10px; border-radius: 4px; margin-bottom: 10px;
+    font-family: var(--body); font-size: 14px; outline: none;
+  }
+  #modal-box input:focus, #modal-box textarea:focus { border-color: var(--accent); }
+  #modal-box textarea { height: 80px; resize: none; }
+  .modal-coords { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 14px; }
+  .modal-btns { display: flex; gap: 8px; justify-content: flex-end; }
+  .btn-save { background: var(--accent); color: #000; border: none; padding: 10px 20px; border-radius: 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 1px; cursor: pointer; }
+  .btn-cancel { background: none; color: var(--muted); border: 1px solid var(--border); padding: 10px 16px; border-radius: 4px; font-family: var(--mono); font-size: 11px; cursor: pointer; }
+
+  /* MAP OVERRIDES */
+  .leaflet-container { background: #1a1f1a; }
+  .leaflet-popup-content-wrapper { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font-family: var(--body); }
+  .leaflet-popup-tip { background: var(--surface); }
+  .leaflet-popup-content { font-size: 13px; line-height: 1.5; }
+  .leaflet-popup-content b { color: var(--accent); font-family: var(--mono); font-size: 12px; letter-spacing: 1px; }
+  .leaflet-control-zoom a { background: var(--surface) !important; color: var(--text) !important; border-color: var(--border) !important; }
+  .leaflet-bar { border-color: var(--border) !important; }
+
+  /* CROSSHAIR CURSOR */
+  #map.adding-mode { cursor: crosshair; }
+  #add-hint { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 400; background: rgba(13,15,13,0.9); border: 1px solid var(--accent); color: var(--accent); padding: 10px 20px; border-radius: 3px; font-family: var(--mono); font-size: 11px; letter-spacing: 2px; pointer-events: none; }
+  #add-hint.show { display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4caf50" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+    <h1>Off Grid Map</h1>
+    <span style="margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--muted)" id="coord-display">STANISLAUS NF</span>
+  </div>
+
+  <div id="map-wrap">
+    <div id="map"></div>
+    <div id="status-bar" id="status">READY</div>
+    <div id="add-hint">TAP MAP TO PLACE SPOT</div>
+
+    <div id="toolbar">
+      <button class="tool-btn" id="layer-btn" onclick="cycleLayer()">🛰 SAT</button>
+      <button class="tool-btn locate" onclick="locateMe()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+        LOCATE
+      </button>
+      <button class="tool-btn" id="add-btn" onclick="toggleAddMode()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        MARK SPOT
+      </button>
+      <button class="tool-btn list-btn" onclick="togglePanel()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        LIST
+      </button>
+    </div>
+
+    <div id="panel">
+      <div id="panel-header">
+        <span>SAVED SPOTS</span>
+        <button id="panel-close" onclick="togglePanel()">✕ CLOSE</button>
+      </div>
+      <div id="panel-list"></div>
+    </div>
+  </div>
+</div>
+
+<div id="modal">
+  <div id="modal-box">
+    <h3>// MARK LOCATION</h3>
+    <div class="modal-coords" id="modal-coords">LAT: — LNG: —</div>
+    <input type="text" id="wp-name" placeholder="Spot name (e.g. Good clearing, 1N01 pulloff)" maxlength="60"/>
+    <textarea id="wp-note" placeholder="Notes: conditions, fire ring, water, road quality, hazards..."></textarea>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="closeModal()">CANCEL</button>
+      <button class="btn-save" onclick="saveWaypoint()">SAVE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── MAP INIT ──────────────────────────────────────────────
+const map = L.map('map', {
+  center: [38.19, -119.95],
+  zoom: 11,
+  zoomControl: true
+});
+
+const satellite = L.tileLayer(
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { attribution: '© Esri', maxZoom: 19, keepBuffer: 4 }
+);
+
+const topo = L.tileLayer(
+  'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+  { attribution: '© OpenTopoMap', maxZoom: 17, keepBuffer: 4 }
+);
+
+const streets = L.tileLayer(
+  'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  { attribution: '© OSM', maxZoom: 18, keepBuffer: 4 }
+);
+
+satellite.addTo(map);
+let activeLayer = 'sat';
+
+function cycleLayer() {
+  const btn = document.getElementById('layer-btn');
+  if (activeLayer === 'sat') {
+    map.removeLayer(satellite); topo.addTo(map);
+    activeLayer = 'topo'; btn.textContent = '⛰ TOPO';
+  } else if (activeLayer === 'topo') {
+    map.removeLayer(topo); streets.addTo(map);
+    activeLayer = 'street'; btn.textContent = '🗺 STREET';
+  } else {
+    map.removeLayer(streets); satellite.addTo(map);
+    activeLayer = 'sat'; btn.textContent = '🛰 SAT';
+  }
+}
+
+// Update coord display on move
+map.on('move', () => {
+  const c = map.getCenter();
+  document.getElementById('coord-display').textContent =
+    `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`;
+});
+
+// ── PRESET SPOTS (from your document) ────────────────────
+const PRESETS = [
+  { name: "CLARKS FORK / 1N01", lat: 38.3569, lng: -119.8905, note: "Entry zone. Pull-offs 1–3 miles in. Look for fire rings." },
+  { name: "FOREST ROUTE 4N39", lat: 38.189268, lng: -120.043496, note: "Known dispersed camping. Decent cell signal. Drive further along 4N39 for best spots." },
+  { name: "LONG BARN AREA", lat: 38.0897, lng: -120.1303, note: "Less crowded. Look for 1Nxx/2Nxx roads. Go 5–10 min in." },
+  { name: "PINECREST BACKSIDE", lat: 38.1935, lng: -119.9906, note: "⚠ No camping within ~1 mile of basin. Drive PAST the lake then take side roads." },
+  { name: "DEEP FOREST ZONE", lat: 38.2813, lng: -120.0878, note: "Most remote. Fewer people. Download offline maps before going." },
+];
+
+function makePresetIcon() {
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:12px;height:12px;background:#ff9800;border:2px solid #fff;border-radius:2px;transform:rotate(45deg);box-shadow:0 0 6px rgba(255,152,0,0.6)"></div>`,
+    iconSize: [12,12], iconAnchor: [6,6]
+  });
+}
+
+PRESETS.forEach(p => {
+  L.marker([p.lat, p.lng], { icon: makePresetIcon() })
+    .addTo(map)
+    .bindPopup(`<b>◈ ${p.name}</b><br><small style="color:#aaa">${p.note}</small>`);
+});
+
+// ── WAYPOINTS ─────────────────────────────────────────────
+let waypoints = [];
+try { waypoints = JSON.parse(localStorage.getItem('offgrid_wp') || '[]'); } catch(e) {}
+
+let userMarkers = {};
+
+function save() {
+  try { localStorage.setItem('offgrid_wp', JSON.stringify(waypoints)); } catch(e) {}
+}
+
+function makeUserIcon() {
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:12px;height:12px;background:#4caf50;border:2px solid #fff;border-radius:50%;box-shadow:0 0 8px rgba(76,175,80,0.8)"></div>`,
+    iconSize: [12,12], iconAnchor: [6,6]
+  });
+}
+
+function renderMarkers() {
+  Object.values(userMarkers).forEach(m => map.removeLayer(m));
+  userMarkers = {};
+  waypoints.forEach((wp, i) => {
+    userMarkers[i] = L.marker([wp.lat, wp.lng], { icon: makeUserIcon() })
+      .addTo(map)
+      .bindPopup(`<b>◉ ${wp.name}</b>${wp.note ? `<br><small style="color:#aaa">${wp.note}</small>` : ''}`);
+  });
+}
+
+function renderList() {
+  const list = document.getElementById('panel-list');
+
+  // Presets section
+  let html = `<div style="padding:8px 16px 4px;font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:1px;">── PRELOADED SPOTS (${PRESETS.length})</div>`;
+  PRESETS.forEach((p, i) => {
+    html += `<div class="wp-item">
+      <div class="wp-dot preset"></div>
+      <div class="wp-info">
+        <div class="wp-name">${p.name}</div>
+        <div class="wp-coords">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</div>
+        <div class="wp-note">${p.note}</div>
+      </div>
+      <div class="wp-actions">
+        <button class="wp-go" onclick="flyToPreset(${i})">GO</button>
+      </div>
+    </div>`;
+  });
+
+  html += `<div style="padding:8px 16px 4px;font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:1px;border-top:1px solid var(--border);margin-top:4px;">── MY SPOTS (${waypoints.length})</div>`;
+
+  if (waypoints.length === 0) {
+    html += `<div class="empty-msg">NO SAVED SPOTS<br><span style="font-size:9px">TAP [MARK SPOT] TO ADD</span></div>`;
+  } else {
+    waypoints.forEach((wp, i) => {
+      html += `<div class="wp-item">
+        <div class="wp-dot"></div>
+        <div class="wp-info">
+          <div class="wp-name">${wp.name}</div>
+          <div class="wp-coords">${wp.lat.toFixed(5)}, ${wp.lng.toFixed(5)}</div>
+          ${wp.note ? `<div class="wp-note">${wp.note}</div>` : ''}
+        </div>
+        <div class="wp-actions">
+          <button class="wp-go" onclick="flyTo(${i})">GO</button>
+          <button class="wp-del" onclick="deleteWp(${i})">✕</button>
+        </div>
+      </div>`;
+    });
+  }
+
+  list.innerHTML = html;
+}
+
+function flyToPreset(i) {
+  const p = PRESETS[i];
+  map.flyTo([p.lat, p.lng], 14);
+  document.getElementById('panel').classList.remove('open');
+}
+
+function flyTo(i) {
+  const wp = waypoints[i];
+  map.flyTo([wp.lat, wp.lng], 15);
+  userMarkers[i]?.openPopup();
+  document.getElementById('panel').classList.remove('open');
+}
+
+function deleteWp(i) {
+  if (!confirm(`Delete "${waypoints[i].name}"?`)) return;
+  waypoints.splice(i, 1);
+  save();
+  renderMarkers();
+  renderList();
+}
+
+// ── ADD MODE ─────────────────────────────────────────────
+let addMode = false;
+let pendingLL = null;
+
+function toggleAddMode() {
+  addMode = !addMode;
+  const btn = document.getElementById('add-btn');
+  const hint = document.getElementById('add-hint');
+  const mapEl = document.getElementById('map');
+  btn.classList.toggle('active', addMode);
+  hint.classList.toggle('show', addMode);
+  mapEl.classList.toggle('adding-mode', addMode);
+  setStatus(addMode ? 'TAP MAP TO PLACE WAYPOINT' : 'READY');
+}
+
+map.on('click', e => {
+  if (!addMode) return;
+  pendingLL = e.latlng;
+  addMode = false;
+  document.getElementById('add-btn').classList.remove('active');
+  document.getElementById('add-hint').classList.remove('show');
+  document.getElementById('map').classList.remove('adding-mode');
+  document.getElementById('modal-coords').textContent =
+    `LAT: ${e.latlng.lat.toFixed(6)}  LNG: ${e.latlng.lng.toFixed(6)}`;
+  document.getElementById('wp-name').value = '';
+  document.getElementById('wp-note').value = '';
+  document.getElementById('modal').classList.add('show');
+  setTimeout(() => document.getElementById('wp-name').focus(), 100);
+  setStatus('READY');
+});
+
+function closeModal() {
+  document.getElementById('modal').classList.remove('show');
+  pendingLL = null;
+}
+
+function saveWaypoint() {
+  const name = document.getElementById('wp-name').value.trim() || 'Unnamed Spot';
+  const note = document.getElementById('wp-note').value.trim();
+  waypoints.push({ name, note, lat: pendingLL.lat, lng: pendingLL.lng, ts: Date.now() });
+  save();
+  renderMarkers();
+  renderList();
+  closeModal();
+  setStatus(`SAVED: ${name.toUpperCase()}`);
+  setTimeout(() => setStatus('READY'), 2000);
+}
+
+// ── LOCATE ────────────────────────────────────────────────
+let myMarker = null;
+function locateMe() {
+  setStatus('ACQUIRING GPS...');
+  map.locate({ setView: true, maxZoom: 15, enableHighAccuracy: true, timeout: 10000 });
+}
+
+map.on('locationfound', e => {
+  const { lat, lng } = e.latlng;
+  setStatus(`GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+  if (myMarker) map.removeLayer(myMarker);
+  myMarker = L.marker([lat, lng], {
+    icon: L.divIcon({
+      className: '',
+      html: `<div style="width:16px;height:16px;background:#3498db;border:3px solid #fff;border-radius:50%;box-shadow:0 0 12px rgba(52,152,219,0.9)"></div>`,
+      iconSize: [16,16], iconAnchor: [8,8]
+    })
+  }).addTo(map).bindPopup(`<b>YOU ARE HERE</b><br><small>${lat.toFixed(5)}, ${lng.toFixed(5)}</small>`).openPopup();
+});
+
+map.on('locationerror', () => {
+  setStatus('GPS UNAVAILABLE — CHECK PERMISSIONS');
+  setTimeout(() => setStatus('READY'), 3000);
+});
+
+// ── PANEL ─────────────────────────────────────────────────
+function togglePanel() {
+  document.getElementById('panel').classList.toggle('open');
+  renderList();
+}
+
+// ── STATUS ────────────────────────────────────────────────
+function setStatus(msg) {
+  document.getElementById('status-bar').textContent = msg;
+}
+
+// ── INIT ──────────────────────────────────────────────────
+renderMarkers();
+setStatus('READY — BROWSE AREA ONLINE TO CACHE TILES');
+setTimeout(() => setStatus('READY'), 4000);
+</script>
+</body>
+</html>
